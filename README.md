@@ -37,8 +37,8 @@
    three-way invariant anyone can verify: **ERC20 paid == WDT allowance
    == claimedAmount**. (v1, preserved in `contracts/VestCross.sol`, paid
    the CW20 itself the same way — see "Why v2 exists".)
-3. **Proof it works (60 s).** Run the test suite — **70 tests** (33 v1 +
-   37 v2), including dedicated atomicity blocks asserting *all* sides
+3. **Proof it works (60 s).** Run the test suite — **85 tests** (42 v1 +
+   43 v2), including dedicated atomicity blocks asserting *all* sides
    stay untouched on failure:
    ```bash
    npm install && npx hardhat test
@@ -124,7 +124,7 @@ the allowance *owner* identity verifiers query on the Native side.
 **v1 (original design, preserved).** `contracts/VestCross.sol` pays the
 CW20 WDT itself from the contract's Native escrow via a bridge
 `transfer` — identical schedule/revoke/atomicity semantics, proven by
-its 33 tests and by read-only bridge probes against the real chain. It
+its 42 tests and by read-only bridge probes against the real chain. It
 is not deployed because its escrow cannot be funded (see Honest limits);
 the plan to run it unchanged is `scripts/plan-live-proof.md`.
 
@@ -163,7 +163,7 @@ function executeCrossVMCall(uint8 targetVM, string targetContract, bytes payload
 | The one legal target on Diana | WDT CW20 `qor14hj2tavq8fpesdwxxcu44rty3hh90vhujrvcmstl4zr3txmfvw9s93uuqt` — allowlist entry code 1 in `bridge_allowed_targets`. No self-deployed Native contract (uploads are permissioned shut network-wide) | Live params re-read in the v2 pre-flight (2026-11-16); the fest's own Cross-VM examples list "EVM token with Native vesting" — the v2 shape |
 | Atomicity / two-sided rollback | State written only after both legs succeed; bridge journals the Native leg against the EVM frame; every failure mode reverts the whole claim | Hardhat "atomicity" blocks (v1 + v2) **and on-chain proof**: a claim on a throwaway deployment pointed at a non-allowlisted target landed and reverted (tx `0xc3389c73…`, status 0) — payout 0, journal 0, claimed 0 |
 | Correct payload encoding | CW20 execute message as UTF-8 JSON, `Uint128` as string, built by the public `increaseAllowancePayload()` so frontend/tests/scripts reproduce it byte-for-byte | Test: payload equals `{"increase_allowance":{"spender":"qor1abc","amount":"100"}}` exactly |
-| Tests | Hardhat + TypeScript, positive + negative + atomicity coverage | `npx hardhat test` → **70 passing** (33 v1 + 37 v2) |
+| Tests | Hardhat + TypeScript, positive + negative + atomicity coverage | `npx hardhat test` → **85 passing** (42 v1 + 43 v2) |
 | Live demo | Frontend demo mode simulates the full flow incl. the refusal/revert path; live mode reads real schedules from Diana via `@qorechain/evm` when `VITE_VESTCROSS_ADDRESS` is set | `frontend/` (build verified: `tsc -b && vite build` clean) |
 | Deployed on Diana testnet | v2: `scripts/deploy-v2.ts` / `resume-v2.ts` target chain ID 9800 only; constructor takes the real `0x0901` + WDT + token | **LIVE (2026-11-16)**: VestCrossV2 `0x64ab1fABEA011CA0395Ad835EC38B590CF76C295`, vDEMO `0x93B8F1162c7b153A7F5bd9d3341256188C93D796`; two claims (txs `0x79cf1caf…`, `0x6f6d84ef…`); three-way invariant re-verified read-only by `scripts/verify-v2.ts` — full record in `deployments.testnet.json` |
 
@@ -175,7 +175,7 @@ function executeCrossVMCall(uint8 targetVM, string targetContract, bytes payload
 # contracts + tests
 npm install
 npx hardhat compile
-npx hardhat test          # 70 passing (33 v1 + 37 v2)
+npx hardhat test          # 85 passing (42 v1 + 43 v2)
 
 # frontend demo (local, no chain needed)
 cd frontend
@@ -281,7 +281,7 @@ the script header repeats these prerequisites.
 ```
 contracts/   VestCross.sol (v1) · ICrossVm.sol (the node's real bridge ABI) · MockCrossVm.sol (tests)
 contracts/v2/ VestCrossV2.sol (live) · VestCrossToken.sol (vDEMO) · MockCrossVmV2.sol (tests)
-test/        VestCross.test.ts — 33 tests · VestCrossV2.test.ts — 37 tests (three-way invariant)
+test/        VestCross.test.ts — 42 tests · VestCrossV2.test.ts — 43 tests (three-way invariant)
 scripts/     deploy-v2.ts / resume-v2.ts / deploy-v2-badtarget.ts — the v2 live deployment
              claim-v2.ts / refusals-v2.ts / claim-again.ts — live claims + on-chain refusal demos
              volume-fund-schedule.ts / volume-claims.ts / volume-claim2.ts — the 19 Nov volume round

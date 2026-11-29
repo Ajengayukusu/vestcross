@@ -479,4 +479,105 @@ describe("VestCrossV2", function () {
       ).to.be.revertedWithCustomError(vest, "AlreadyRevoked");
     });
   });
+
+  // ────────────────────────────────────────────────────────────────
+  describe("edge cases — boundaries & pool state (expansion)", function () {
+    it("a claim mined exactly at the cliff pays exactly total*cliff/duration on all three sides", async function () {
+      const id = await createDefault();
+      const s = await vest.getSchedule(id);
+      await time.setNextBlockTimestamp(Number(s.start) + CLIFF);
+      const amount = await claimedFromReceipt(
+        await vest.connect(beneficiary).claim(id)
+      );
+      expect(amount).to.equal((TOTAL * BigInt(CLIFF)) / BigInt(DURATION)); // 100_000
+      expect(await token.balanceOf(beneficiary.address)).to.equal(amount);
+      expect(await mock.wdtAllowanceOf(ESCROW_NATIVE, BEN_NATIVE)).to.equal(amount);
+      const after = await vest.getSchedule(id);
+      expect(after.claimedAmount).to.equal(amount);
+    });
+
+    it("revoke in a block exactly at the cliff reverts (the boundary is already too late)", async function () {
+      const id = await createDefault(true);
+      const s = await vest.getSchedule(id);
+      await time.setNextBlockTimestamp(Number(s.start) + CLIFF);
+      await expect(
+        vest.connect(funder).revoke(id)
+      ).to.be.revertedWithCustomError(vest, "RevokeAfterCliff");
+      const after = await vest.getSchedule(id);
+      expect(after.revoked).to.equal(false);
+      expect(await vest.totalReserved()).to.equal(TOTAL);
+    });
+
+    it("cliff == duration: nothing is claimable before the cliff, then one claim pays the full total on all three sides", async function () {
+      const tx = await vest
+        .connect(funder)
+        .createSchedule(beneficiary.address, BEN_NATIVE, TOTAL, DURATION, DURATION, true);
+      await tx.wait();
+      const id = (await vest.scheduleCount()) - 1n;
+      const s = await vest.getSchedule(id);
+      expect(
+        await vest.vestedAmountAt(id, s.start + BigInt(DURATION) - 1n)
+      ).to.equal(0n);
+      await time.setNextBlockTimestamp(Number(s.start) + DURATION);
+      const amount = await claimedFromReceipt(
+        await vest.connect(beneficiary).claim(id)
+      );
+      expect(amount).to.equal(TOTAL);
+      expect(await token.balanceOf(beneficiary.address)).to.equal(TOTAL);
+      expect(await mock.wdtAllowanceOf(ESCROW_NATIVE, BEN_NATIVE)).to.equal(TOTAL);
+      expect(await vest.totalReserved()).to.equal(0n);
+    });
+
+    it("a claim leaves unreservedBalance unchanged: the contract balance and totalReserved fall by the same amount", async function () {
+      const id = await createDefault();
+      const unreservedBefore = await vest.unreservedBalance();
+      expect(unreservedBefore).to.equal(TOTAL * 9n);
+      await time.increase(500);
+      const amount = await claimedFromReceipt(
+        await vest.connect(beneficiary).claim(id)
+      );
+      expect(amount).to.be.gt(0n);
+      expect(await token.balanceOf(await vest.getAddress())).to.equal(
+        TOTAL * 10n - amount
+      );
+      expect(await vest.totalReserved()).to.equal(TOTAL - amount);
+      expect(await vest.unreservedBalance()).to.equal(unreservedBefore);
+    });
+
+    it("a reservation freed by revoke can immediately back a new schedule in a fully-reserved pool", async function () {
+      await deployAll(TOTAL); // pool backs exactly ONE default schedule
+      const first = await createDefault(true);
+      expect(await vest.unreservedBalance()).to.equal(0n);
+      await expect(
+        vest
+          .connect(funder)
+          .createSchedule(beneficiary.address, BEN_NATIVE, TOTAL, CLIFF, DURATION, true)
+      ).to.be.revertedWithCustomError(vest, "InsufficientEscrow");
+      await vest.connect(funder).revoke(first);
+      expect(await vest.unreservedBalance()).to.equal(TOTAL);
+      const tx = await vest
+        .connect(funder)
+        .createSchedule(beneficiary.address, BEN_NATIVE, TOTAL, CLIFF, DURATION, true);
+      await tx.wait();
+      expect(await vest.scheduleCount()).to.equal(2n);
+      expect(await vest.unreservedBalance()).to.equal(0n);
+    });
+
+    it("creation is permissionless but revoke belongs to the schedule's own funder, not any other creator", async function () {
+      const tx = await vest
+        .connect(stranger)
+        .createSchedule(beneficiary.address, BEN_NATIVE, TOTAL, CLIFF, DURATION, true);
+      await tx.wait();
+      const id = (await vest.scheduleCount()) - 1n;
+      const s = await vest.getSchedule(id);
+      expect(s.funder).to.equal(stranger.address);
+      // The default funder funded the pool but did not create THIS schedule.
+      await expect(
+        vest.connect(funder).revoke(id)
+      ).to.be.revertedWithCustomError(vest, "NotFunder");
+      await expect(vest.connect(stranger).revoke(id))
+        .to.emit(vest, "ScheduleRevoked")
+        .withArgs(id, stranger.address, TOTAL);
+    });
+  });
 });

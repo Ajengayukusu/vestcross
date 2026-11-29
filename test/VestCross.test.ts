@@ -530,4 +530,140 @@ describe("VestCross", function () {
       ).to.be.revertedWithCustomError(vest, "AlreadyRevoked");
     });
   });
+
+  // ────────────────────────────────────────────────────────────────
+  describe("edge cases — boundaries & state transitions (expansion)", function () {
+    it("a claim mined exactly at the cliff pays exactly total*cliff/duration", async function () {
+      const id = await createDefault();
+      const s = await vest.getSchedule(id);
+      // Land the claim transaction in a block timestamped start+CLIFF:
+      // the vesting curve jumps to exactly the cliff fraction there.
+      await time.setNextBlockTimestamp(Number(s.start) + CLIFF);
+      const amount = await claimedFromReceipt(
+        await vest.connect(beneficiary).claim(id)
+      );
+      expect(amount).to.equal((TOTAL * BigInt(CLIFF)) / BigInt(DURATION)); // 100_000
+      expect(await mock.wdtBalanceOf(BEN_NATIVE)).to.equal(amount);
+      const after = await vest.getSchedule(id);
+      expect(after.claimedAmount).to.equal(amount);
+    });
+
+    it("revoke in a block exactly at the cliff reverts (the boundary is already too late)", async function () {
+      const id = await createDefault(true);
+      const s = await vest.getSchedule(id);
+      await time.setNextBlockTimestamp(Number(s.start) + CLIFF);
+      await expect(
+        vest.connect(funder).revoke(id)
+      ).to.be.revertedWithCustomError(vest, "RevokeAfterCliff");
+      const after = await vest.getSchedule(id);
+      expect(after.revoked).to.equal(false);
+    });
+
+    it("revoke one second before the cliff still succeeds", async function () {
+      const id = await createDefault(true);
+      const s = await vest.getSchedule(id);
+      await time.setNextBlockTimestamp(Number(s.start) + CLIFF - 1);
+      await expect(vest.connect(funder).revoke(id))
+        .to.emit(vest, "ScheduleRevoked")
+        .withArgs(id, funder.address, TOTAL);
+      expect(await vest.totalReserved()).to.equal(0n);
+    });
+
+    it("cliff == duration: nothing vests before the cliff, the full total vests at it and is claimable in one claim", async function () {
+      const tx = await vest
+        .connect(funder)
+        .createSchedule(
+          beneficiary.address,
+          BEN_NATIVE,
+          TOTAL,
+          DURATION,
+          DURATION,
+          true
+        );
+      await tx.wait();
+      const id = (await vest.scheduleCount()) - 1n;
+      const s = await vest.getSchedule(id);
+      expect(
+        await vest.vestedAmountAt(id, s.start + BigInt(DURATION) - 1n)
+      ).to.equal(0n);
+      expect(
+        await vest.vestedAmountAt(id, s.start + BigInt(DURATION))
+      ).to.equal(TOTAL);
+      await time.setNextBlockTimestamp(Number(s.start) + DURATION);
+      const amount = await claimedFromReceipt(
+        await vest.connect(beneficiary).claim(id)
+      );
+      expect(amount).to.equal(TOTAL);
+      expect(await mock.wdtBalanceOf(BEN_NATIVE)).to.equal(TOTAL);
+      expect(await vest.totalReserved()).to.equal(0n);
+    });
+
+    it("a zero-cliff schedule vests linearly from the start (0 at start, pro-rata after)", async function () {
+      const tx = await vest
+        .connect(funder)
+        .createSchedule(beneficiary.address, BEN_NATIVE, TOTAL, 0, DURATION, true);
+      await tx.wait();
+      const id = (await vest.scheduleCount()) - 1n;
+      const s = await vest.getSchedule(id);
+      expect(await vest.vestedAmountAt(id, s.start)).to.equal(0n);
+      expect(await vest.vestedAmountAt(id, s.start + 250n)).to.equal(
+        (TOTAL * 250n) / BigInt(DURATION) // 250_000
+      );
+      expect(await vest.vestedAmountAt(id, s.start + 999n)).to.equal(
+        (TOTAL * 999n) / BigInt(DURATION) // 999_000 — floor division, not the total
+      );
+    });
+
+    it("a revoked schedule's vestedAmountAt stays frozen at claimedAmount (0) even long after the duration", async function () {
+      const id = await createDefault(true);
+      const s = await vest.getSchedule(id);
+      await vest.connect(funder).revoke(id);
+      expect(
+        await vest.vestedAmountAt(id, s.start + BigInt(DURATION) + 5000n)
+      ).to.equal(0n);
+      await time.increase(DURATION + 10);
+      expect(await vest.vestedAmount(id)).to.equal(0n);
+    });
+
+    it("revoke and the vesting views reject an unknown schedule id with InvalidSchedule", async function () {
+      await expect(
+        vest.connect(funder).revoke(7)
+      ).to.be.revertedWithCustomError(vest, "InvalidSchedule");
+      await expect(vest.vestedAmountAt(7, 0)).to.be.revertedWithCustomError(
+        vest,
+        "InvalidSchedule"
+      );
+      await expect(vest.claimableAmount(7)).to.be.revertedWithCustomError(
+        vest,
+        "InvalidSchedule"
+      );
+    });
+
+    it("setEscrowNativeAddress on a fresh contract rejects an empty address, then emits EscrowNativeAddressSet on success", async function () {
+      const Vest = await ethers.getContractFactory("VestCross");
+      const fresh: any = await Vest.deploy(await mock.getAddress(), WDT);
+      expect(await fresh.owner()).to.equal(owner.address);
+      await expect(
+        fresh.setEscrowNativeAddress("")
+      ).to.be.revertedWithCustomError(fresh, "InvalidBeneficiaryNative");
+      await expect(fresh.setEscrowNativeAddress(ESCROW_NATIVE))
+        .to.emit(fresh, "EscrowNativeAddressSet")
+        .withArgs(ESCROW_NATIVE);
+      expect(await fresh.escrowNativeAddress()).to.equal(ESCROW_NATIVE);
+    });
+
+    it("transferPayload formats a zero amount and a large multi-digit amount exactly", async function () {
+      const zero = await vest.transferPayload("qor1abc", 0n);
+      expect(ethers.toUtf8String(zero)).to.equal(
+        '{"transfer":{"recipient":"qor1abc","amount":"0"}}'
+      );
+      const large = await vest.transferPayload(
+        "qor1abc",
+        12345678901234567890n
+      );
+      expect(ethers.toUtf8String(large)).to.equal(
+        '{"transfer":{"recipient":"qor1abc","amount":"12345678901234567890"}}'
+      );
+    });
+  });
 });
