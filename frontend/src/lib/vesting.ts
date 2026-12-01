@@ -197,7 +197,7 @@ export const LIVE_V2 = {
       block: 10364820,
     },
   ],
-  tests: "70 automated tests pass (33 v1 + 37 v2), including dedicated atomicity suites",
+  tests: "85 automated tests pass (42 v1 + 43 v2), including dedicated atomicity suites",
   verifyScript: "scripts/verify-v2.ts",
   honestNote:
     "The Native leg is an allowance journal on the allowlisted WDT contract — no WDT moves and none is paid out; the vested asset is vDEMO, this project's own ERC20 (a test token with no value). The original v1 design — paying the CW20 WDT itself from a Native escrow — remains undeployed: the entire WDT supply sits untouched in its minter's account (its only holder), every acquisition route is closed, and new CW20 instantiation is permissioned shut chain-wide. v1 executes unchanged the moment any WDT becomes obtainable.",
