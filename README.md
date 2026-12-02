@@ -298,7 +298,7 @@ AI_USAGE.md  How AI was used to build this project and what humans decided
 ## Credits
 
 Built with the official QoreChain stack:
-`@qorechain/evm` 0.14.0 (precompile registry + read layer), Diana
+`@qorechain/evm` 0.14.0 (precompile registry + read layer) + `@qorechain/sdk` 0.14.0 (CosmWasm queries, address derivation), Diana
 CrossVM Bridge precompile (0x0901), OpenZeppelin Contracts 5
 (ReentrancyGuard) and Hardhat. Interface references:
 docs.qorechain.io/rollups/multi-vm and
